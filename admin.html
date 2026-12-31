@@ -1,0 +1,296 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lifestyle Apartments GH | Owner Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:#f4f5f7;color:#222}
+header{background:#172b3a;color:white;padding:20px}
+header h2{margin:0}
+main{max-width:1050px;margin:25px auto;padding:15px}
+.card{background:white;padding:20px;margin-bottom:18px;border-radius:12px;box-shadow:0 2px 8px #00000010}
+input,select,button{padding:12px;margin:6px 0;border:1px solid #ccc;border-radius:6px;font-size:15px}
+input,select{width:100%}
+button{background:#172b3a;color:white;border:0;cursor:pointer}
+button.secondary{background:#64748b}
+button.danger{background:#a83232}
+button:disabled{opacity:.5}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.item{border:1px solid #ddd;padding:14px;border-radius:8px;margin:10px 0}
+.small{color:#666;font-size:13px}
+.hidden{display:none}
+#message{padding:10px;border-radius:6px;margin:10px 0}
+</style>
+</head>
+<body>
+<header>
+<h2>Lifestyle Apartments GH</h2>
+<p>Private Owner Dashboard</p>
+</header>
+
+<main>
+<div id="loginBox" class="card">
+<h2>Owner Login</h2>
+<p class="small">Sign in using your existing Supabase owner account.</p>
+<input id="email" type="email" placeholder="Owner email">
+<input id="password" type="password" placeholder="Password">
+<button id="loginBtn" onclick="login()">Login</button>
+<div id="loginMessage"></div>
+</div>
+
+<div id="dashboard" class="hidden">
+<div class="card">
+<h2>Welcome, Owner</h2>
+<p>Manage your apartment bookings, availability and prices.</p>
+<button class="secondary" onclick="logout()">Log out</button>
+<div id="message"></div>
+</div>
+
+<div class="card">
+<h2>Booking Enquiries</h2>
+<button onclick="loadBookings()">Refresh bookings</button>
+<div id="bookings">Loading bookings...</div>
+</div>
+
+<div class="card">
+<h2>Manage Availability</h2>
+<p class="small">Add or update one date at a time.</p>
+<label>Date</label>
+<input type="date" id="stayDate">
+<label>Status</label>
+<select id="stayStatus">
+<option value="available">Available</option>
+<option value="booked">Booked</option>
+<option value="unavailable">Unavailable</option>
+</select>
+<button onclick="saveAvailability()">Save date</button>
+<div id="availabilityMessage"></div>
+</div>
+
+<div class="card">
+<h2>Manage Nightly Prices</h2>
+<p class="small">Set rates by weekday group and guest count. 1–2 guests use the 2-guest rate; 3–4 guests use the 4-guest rate.</p>
+<h3>Monday – Wednesday</h3><div class="grid">
+<div><label>1–2 guests · USD</label><input type="number" id="monWed2Usd" min="1" step="1"></div>
+<div><label>1–2 guests · GHS</label><input type="number" id="monWed2Ghs" min="1" step="1"></div>
+<div><label>3–4 guests · USD</label><input type="number" id="monWed4Usd" min="1" step="1"></div>
+<div><label>3–4 guests · GHS</label><input type="number" id="monWed4Ghs" min="1" step="1"></div>
+</div>
+<h3>Thursday – Sunday</h3><div class="grid">
+<div><label>1–2 guests · USD</label><input type="number" id="thuSun2Usd" min="1" step="1"></div>
+<div><label>1–2 guests · GHS</label><input type="number" id="thuSun2Ghs" min="1" step="1"></div>
+<div><label>3–4 guests · USD</label><input type="number" id="thuSun4Usd" min="1" step="1"></div>
+<div><label>3–4 guests · GHS</label><input type="number" id="thuSun4Ghs" min="1" step="1"></div>
+</div>
+<p class="small">Currency conversion used for these starting rates: US$1 = GH₵12.</p>
+<button onclick="savePrices()">Save prices</button><div id="priceMessage"></div>
+</div>
+</div>
+</main>
+
+<script>
+const SUPABASE_URL = 'https://fvsibdmtpvcrjzrgrhqq.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_tiw2IodIEUpNOXmBUuV6TA_X0QpKn78';
+const OWNER_EMAIL = 'lifestyleapartmentsgh@gmail.com';
+
+const db = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_PUBLISHABLE_KEY
+);
+
+let settingsId = null;
+
+function showMessage(id,text){
+  document.getElementById(id).textContent = text;
+}
+
+async function checkSession(){
+  const {data:{session}} = await db.auth.getSession();
+  if(session) await showDashboard(session.user);
+}
+
+async function login(){
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+  const btn = document.getElementById('loginBtn');
+
+  if(!email || !password){
+    showMessage('loginMessage','Enter your email and password.');
+    return;
+  }
+
+  btn.disabled = true;
+  showMessage('loginMessage','Signing in...');
+
+  const {data,error} = await db.auth.signInWithPassword({email,password});
+  btn.disabled = false;
+
+  if(error){
+    showMessage('loginMessage','Login failed: ' + error.message);
+    return;
+  }
+
+  if(data.user.email.toLowerCase() !== OWNER_EMAIL){
+    await db.auth.signOut();
+    showMessage('loginMessage','This account is not authorised.');
+    return;
+  }
+
+  await showDashboard(data.user);
+}
+
+async function showDashboard(user){
+  if(!user || user.email.toLowerCase() !== OWNER_EMAIL){
+    await db.auth.signOut();
+    return;
+  }
+
+  document.getElementById('loginBox').classList.add('hidden');
+  document.getElementById('dashboard').classList.remove('hidden');
+  await loadBookings();
+  await loadPrices();
+}
+
+async function logout(){
+  await db.auth.signOut();
+  document.getElementById('dashboard').classList.add('hidden');
+  document.getElementById('loginBox').classList.remove('hidden');
+  document.getElementById('password').value='';
+}
+
+async function loadBookings(){
+  const area = document.getElementById('bookings');
+  area.textContent = 'Loading bookings...';
+
+  const {data,error} = await db
+    .from('booking_enquiries')
+    .select('*')
+    .order('created_at',{ascending:false});
+
+  if(error){
+    area.textContent = 'Could not load bookings: ' + error.message;
+    return;
+  }
+
+  if(!data.length){
+    area.textContent = 'No booking enquiries yet.';
+    return;
+  }
+
+  area.innerHTML = '';
+
+  data.forEach(b=>{
+    const item = document.createElement('div');
+    item.className='item';
+
+    const heading = document.createElement('h3');
+    heading.textContent = b.guest_name || 'Guest';
+    item.appendChild(heading);
+
+    const details = document.createElement('p');
+    details.textContent =
+      'Phone: '+(b.phone||'')+
+      ' | Check-in: '+(b.check_in||'')+
+      ' | Check-out: '+(b.check_out||'')+
+      ' | Guests: '+(b.guests||'')+
+      ' | Currency: '+(b.preferred_currency||'')+
+      ' | Status: '+(b.status||'');
+    item.appendChild(details);
+
+    if(b.message){
+      const note=document.createElement('p');
+      note.textContent='Message: '+b.message;
+      item.appendChild(note);
+    }
+
+    const confirm=document.createElement('button');
+    confirm.textContent='Confirm booking';
+    confirm.onclick=()=>updateBooking(b.id,'confirmed');
+    item.appendChild(confirm);
+
+    const cancel=document.createElement('button');
+    cancel.textContent='Cancel booking';
+    cancel.className='danger';
+    cancel.onclick=()=>updateBooking(b.id,'cancelled');
+    item.appendChild(cancel);
+
+    area.appendChild(item);
+  });
+}
+
+async function updateBooking(id,status){
+  if(!confirm('Change this booking to '+status+'?')) return;
+
+  const {error}=await db
+    .from('booking_enquiries')
+    .update({status:status})
+    .eq('id',id);
+
+  if(error){
+    showMessage('message','Update failed: '+error.message);
+    return;
+  }
+
+  showMessage('message','Booking updated successfully.');
+  await loadBookings();
+}
+
+async function saveAvailability(){
+  const date=document.getElementById('stayDate').value;
+  const status=document.getElementById('stayStatus').value;
+
+  if(!date){
+    showMessage('availabilityMessage','Please select a date.');
+    return;
+  }
+
+  const {error}=await db
+    .from('availability')
+    .upsert({
+      stay_date:date,
+      status:status,
+      updated_at:new Date().toISOString()
+    },{onConflict:'stay_date'});
+
+  showMessage('availabilityMessage',
+    error ? 'Save failed: '+error.message : 'Availability saved successfully.');
+}
+
+async function loadPrices(){
+  const {data,error}=await db.from('apartment_settings').select('*').limit(1).maybeSingle();
+  if(error){showMessage('priceMessage','Could not load prices: '+error.message);return;}
+  if(!data){showMessage('priceMessage','No apartment settings row was found.');return;}
+  settingsId=data.id;
+  const fields={monWed2Usd:'mon_wed_2_usd',monWed2Ghs:'mon_wed_2_ghs',monWed4Usd:'mon_wed_4_usd',monWed4Ghs:'mon_wed_4_ghs',thuSun2Usd:'thu_sun_2_usd',thuSun2Ghs:'thu_sun_2_ghs',thuSun4Usd:'thu_sun_4_usd',thuSun4Ghs:'thu_sun_4_ghs'};
+  Object.entries(fields).forEach(([id,key])=>{document.getElementById(id).value=data[key] ?? '';});
+}
+
+async function savePrices(){
+  const fields={mon_wed_2_usd:'monWed2Usd',mon_wed_2_ghs:'monWed2Ghs',mon_wed_4_usd:'monWed4Usd',mon_wed_4_ghs:'monWed4Ghs',thu_sun_2_usd:'thuSun2Usd',thu_sun_2_ghs:'thuSun2Ghs',thu_sun_4_usd:'thuSun4Usd',thu_sun_4_ghs:'thuSun4Ghs'};
+  const values={};
+  for(const [column,id] of Object.entries(fields)){
+    const value=Number(document.getElementById(id).value);
+    if(!Number.isFinite(value)||value<=0){showMessage('priceMessage','Please enter a valid amount in all eight price fields.');return;}
+    values[column]=value;
+  }
+  if(!settingsId){showMessage('priceMessage','Price settings could not be identified.');return;}
+  values.updated_at=new Date().toISOString();
+  const {error}=await db.from('apartment_settings').update(values).eq('id',settingsId);
+  showMessage('priceMessage',error?'Price update failed: '+error.message:'All eight nightly rates were saved successfully.');
+}
+
+db.auth.onAuthStateChange((event,session)=>{
+  if(event==='SIGNED_OUT'){
+    document.getElementById('dashboard').classList.add('hidden');
+    document.getElementById('loginBox').classList.remove('hidden');
+  }
+});
+
+checkSession();
+</script>
+</body>
+</html>
